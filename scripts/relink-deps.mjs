@@ -24,6 +24,7 @@ const LINKS = {
   '@deepseek-ai/dsh-session': join(BUILT, 'packages', 'core', 'session'),
   '@deepseek-ai/dsh-system-prompt': join(BUILT, 'packages', 'core', 'system-prompt'),
   '@deepseek-ai/dsh-tool-fs-search': join(BUILT, 'packages', 'fs', 'tool-fs-search'),
+  '@deepseek-ai/dsh-tool-executor-native': join(BUILT, 'packages', 'core', 'tool-executor-native'),
   '@deepseek-ai/dsh-tools': join(BUILT, 'packages', 'core', 'tools'),
 }
 
