@@ -22,12 +22,12 @@
     "rewriteRelativeImportExtensions": true,
     "types": ["node"],
     "paths": {
-      "@deepseek-ai/cordis": ["C:/Users/huanlin/.dsh/source/0.2.2-rc.1/vendor/cordis/lib/types/index.d.ts"],
-      "@deepseek-ai/dsh-agent": ["C:/Users/huanlin/.dsh/source/0.2.2-rc.1/packages/core/agent/lib/types/index.d.ts"],
-      "@deepseek-ai/dsh-system-prompt": ["C:/Users/huanlin/.dsh/source/0.2.2-rc.1/packages/core/system-prompt/lib/types/index.d.ts"],
-      "@deepseek-ai/dsh-tool-fs-search": ["C:/Users/huanlin/.dsh/source/0.2.2-rc.1/packages/fs/tool-fs-search/lib/types/index.d.ts"],
-      "@deepseek-ai/dsh-tool-executor-native": ["C:/Users/huanlin/.dsh/source/0.2.2-rc.1/packages/core/tool-executor-native/lib/types/index.d.ts"],
-      "@deepseek-ai/dsh-tools": ["C:/Users/huanlin/.dsh/source/0.2.2-rc.1/packages/core/tools/lib/types/index.d.ts"]
+      "@deepseek-ai/cordis": ["C:/Users/huanlin/.dsh/source/0.3.0-alpha.1/vendor/cordis/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-agent": ["C:/Users/huanlin/.dsh/source/0.3.0-alpha.1/packages/core/agent/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-system-prompt": ["C:/Users/huanlin/.dsh/source/0.3.0-alpha.1/packages/core/system-prompt/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-tool-fs-search": ["C:/Users/huanlin/.dsh/source/0.3.0-alpha.1/packages/fs/tool-fs-search/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-tool-executor-native": ["C:/Users/huanlin/.dsh/source/0.3.0-alpha.1/packages/core/tool-executor-native/lib/types/index.d.ts"],
+      "@deepseek-ai/dsh-tools": ["C:/Users/huanlin/.dsh/source/0.3.0-alpha.1/packages/core/tools/lib/types/index.d.ts"]
     }
   },
   "include": ["src"]

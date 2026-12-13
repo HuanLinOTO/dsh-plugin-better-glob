@@ -36,6 +36,11 @@ export type GlobOutput = {
   sampled: boolean
   /** Where the complete sorted result was saved, when the spill backend accepted it. */
   spill?: { locator: string; hint: string }
+  /**
+   * Diagnostic of a partial search (dsh 0.3.0 reports unreadable paths instead
+   * of discarding the matches found so far), absent for a complete search.
+   */
+  incomplete?: string
 }
 
 /** The `glob` tool's private `tool/result` meta payload: the search card's path list (object-literal alias for `JsonValue` assignability). */
@@ -88,16 +93,17 @@ export function pathsViewFromMeta(meta: unknown): SearchResultView | undefined {
 
 /** Format one canonical value for the Native surface: the page, plus the cap basis and recovery path when capped. */
 export function renderGlobValue(value: GlobOutput): string {
-  if (value.paths.length === 0) return 'No files found'
+  const note = value.incomplete === undefined ? '' : `\n\n(Search incomplete: ${value.incomplete})`
+  if (value.paths.length === 0) return `No files found${note}`
   const body = value.paths.join('\n')
-  if (!value.truncated) return body
+  if (!value.truncated) return `${body}${note}`
   const basis = value.sampled
     ? ', sampled across top-level entries instead of taken in modification-time order'
     : ', the modification-time-ordered head'
   const recovery = value.spill !== undefined
     ? `Full sorted result stored at: ${value.spill.locator}. ${value.spill.hint}`
     : 'The complete result could not be saved; narrow pattern or path to see more.'
-  return `${body}\n\n(Showing ${value.paths.length} of ${value.total} paths${basis}. ${recovery})`
+  return `${body}\n\n(Showing ${value.paths.length} of ${value.total} paths${basis}. ${recovery})${note}`
 }
 
 /**
@@ -151,6 +157,7 @@ export function defineBetterGlobTool(ctx: Context, caps: BetterGlobCaps): ToolDe
           total: { type: 'integer', required: true },
           truncated: { type: 'boolean', required: true },
           sampled: { type: 'boolean', required: true },
+          incomplete: { type: 'string' },
           spill: {
             type: 'object',
             additionalProperties: false,
@@ -169,14 +176,27 @@ export function defineBetterGlobTool(ctx: Context, caps: BetterGlobCaps): ToolDe
       const run = await runRipgrep(ctx, exec, 'glob', buildGlobArgv(input, caps.excludeDirs), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
       const root = input.path === undefined ? '.' : toWorkdirRelative(input.path, run.workdir)
       const all: string[] = []
-      if (!run.noMatches) {
-        for (const line of run.stdout.split('\n')) {
-          if (line.length === 0) continue
-          all.push(toWorkdirRelative(line, run.workdir))
+      for (const line of run.stdout.split('\n')) {
+        if (line.length === 0) continue
+        all.push(toWorkdirRelative(line, run.workdir))
+      }
+      // dsh 0.3.0 keeps the matches of a search whose paths were partly
+      // unreadable (ripgrep exit 2) and reports them instead of discarding the
+      // run; `classifySearchRun` is not part of the package's public exports, so
+      // the same split is reproduced here: nothing found at all is a failure,
+      // matches plus a read error is a partial result.
+      let incomplete: string | undefined
+      if (run.exitCode === 2) {
+        const detail = run.stderr.trim()
+        if (all.length === 0) {
+          throw new Error(`glob search failed: ${detail === '' ? 'ripgrep could not read every path' : detail}`)
         }
+        incomplete = detail === '' ? 'ripgrep could not read every path' : detail
+      } else if (run.exitCode !== 0 && run.exitCode !== 1) {
+        throw new Error(`glob search failed with exit code ${run.exitCode}`)
       }
       if (all.length <= caps.maxResults) {
-        return { root, paths: all, total: all.length, truncated: false, sampled: false }
+        return { root, paths: all, total: all.length, truncated: false, sampled: false, ...(incomplete !== undefined ? { incomplete } : {}) }
       }
       const page = caps.sampleOverCapGlobResults
         ? sampleAcrossTopLevel(all, caps.maxResults, root).items
@@ -188,6 +208,7 @@ export function defineBetterGlobTool(ctx: Context, caps: BetterGlobCaps): ToolDe
         total: all.length,
         truncated: true,
         sampled: caps.sampleOverCapGlobResults,
+        ...(incomplete !== undefined ? { incomplete } : {}),
         ...(spillRef !== undefined ? { spill: { locator: spillRef.locator, hint: spillRef.retrievalHint } } : {}),
       }
     },

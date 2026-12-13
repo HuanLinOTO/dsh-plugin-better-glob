@@ -34,6 +34,11 @@ export type GlobOutput = {
         locator: string;
         hint: string;
     };
+    /**
+     * Diagnostic of a partial search (dsh 0.3.0 reports unreadable paths instead
+     * of discarding the matches found so far), absent for a complete search.
+     */
+    incomplete?: string;
 };
 /** The `glob` tool's private `tool/result` meta payload: the search card's path list (object-literal alias for `JsonValue` assignability). */
 export type PathsSearchMeta = {

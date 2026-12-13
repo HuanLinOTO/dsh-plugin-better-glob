@@ -5,7 +5,9 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { TestSessionDataService } from './session-data.ts'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { apply } from '../src/index.ts'
@@ -25,6 +27,11 @@ const BASE_GLOB: ToolDefinition = {
 /** Mount the real registry (with its systemPrompt dependency) on a fresh context. */
 async function mount(): Promise<Context> {
   const ctx = new Context()
+  // dsh 0.3.0: SessionProjectionRegistry injects `sessionData`; without a
+  // provider it never activates, SystemPrompt stays pending, and `ctx.tools`
+  // never exists. Mount the in-memory provider first.
+  new TestSessionDataService(ctx)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt, {})
   await ctx.plugin(ToolRuntime)
   // 0.2.2-rc.1: prompt assembly selects a tool executor, so one must be mounted.
@@ -61,7 +68,7 @@ describe('better-glob shadow (real ToolRuntime composition)', () => {
     expect(ctx.tools.get('glob', key)?.description).toContain('include')
     expect(ctx.tools.get('glob', key)?.description).not.toBe('built-in glob')
     expect(ctx.tools.get('glob')?.description).toBe('built-in glob')
-    expect(ctx.tools.schemas(key).filter(t => t.name === 'glob')).toHaveLength(1)
+    expect(ctx.tools.getAll(key).filter(t => t.name === 'glob')).toHaveLength(1)
 
     const scoped = await ctx.systemPrompt.assemble({ scope: key })
     expect(scoped.sections.find(s => s.name === 'tool:glob')?.text).toContain('include')
@@ -97,7 +104,7 @@ describe('better-glob shadow (real ToolRuntime composition)', () => {
     ctx.emit('agent/created', { agent: key, source: 'clear' })
     ctx.emit('agent/created', { agent: key, source: 'compact' })
 
-    expect(ctx.tools.schemas(key).filter(t => t.name === 'glob')).toHaveLength(1)
+    expect(ctx.tools.getAll(key).filter(t => t.name === 'glob')).toHaveLength(1)
     await scope.dispose()
   })
 
@@ -112,7 +119,7 @@ describe('better-glob shadow (real ToolRuntime composition)', () => {
 
     apply(ctx, { globMaxResults: 55 })
     expect(ctx.tools.get('glob', key)?.description).toContain('Up to 55 paths')
-    expect(ctx.tools.schemas(key).filter(t => t.name === 'glob')).toHaveLength(1)
+    expect(ctx.tools.getAll(key).filter(t => t.name === 'glob')).toHaveLength(1)
     await scope.dispose()
   })
 
@@ -124,7 +131,7 @@ describe('better-glob shadow (real ToolRuntime composition)', () => {
     const { scope, key } = await mintAgentScope(ctx, 'a')
     ctx.emit('agent/created', { agent: key, source: 'startup' })
 
-    const schema = ctx.tools.schemas(key).find(t => t.name === 'glob')
+    const schema = ctx.tools.getAll(key).find(t => t.name === 'glob')
     expect(schema).toBeDefined()
     const properties = (schema?.parameters as { properties?: Record<string, unknown> } | undefined)?.properties ?? {}
     expect(Object.keys(properties)).toEqual(expect.arrayContaining(['pattern', 'path', 'include']))
