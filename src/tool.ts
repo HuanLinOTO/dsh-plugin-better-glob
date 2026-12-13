@@ -173,7 +173,15 @@ export function defineBetterGlobTool(ctx: Context, caps: BetterGlobCaps): ToolDe
     },
     async execute(args, exec) {
       const input = parseGlobArgs(args as { pattern: string; path?: string; include?: string[] })
-      const run = await runRipgrep(ctx, exec, 'glob', buildGlobArgv(input, caps.excludeDirs), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
+      // Resolve the runtime services through the calling agent's scope, not the
+      // plugin context captured at definition time. A call already in flight when
+      // the plugin unloads keeps running after that fiber went inactive, and the
+      // search plumbing's `ctx.workingDirectory` read then fails as
+      // `cannot get required service "workingDirectory" in inactive context`.
+      // The agent scope is live for exactly the call's lifetime; a call with no
+      // agent (headless dispatch) resolves no agent directory at all.
+      const scope = exec.agent?.ctx ?? ctx
+      const run = await runRipgrep(scope, exec, 'glob', buildGlobArgv(input, caps.excludeDirs), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
       const root = input.path === undefined ? '.' : toWorkdirRelative(input.path, run.workdir)
       const all: string[] = []
       for (const line of run.stdout.split('\n')) {
@@ -201,7 +209,7 @@ export function defineBetterGlobTool(ctx: Context, caps: BetterGlobCaps): ToolDe
       const page = caps.sampleOverCapGlobResults
         ? sampleAcrossTopLevel(all, caps.maxResults, root).items
         : all.slice(0, caps.maxResults)
-      const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', all.join('\n'))
+      const spillRef = await trySaveFormattedResult(scope, exec, 'glob-results.txt', all.join('\n'))
       return {
         root,
         paths: page,

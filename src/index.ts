@@ -17,10 +17,13 @@
  *
  * `agent/created` fires for every entered agent (main and subagents) before the
  * first prompt assembly, with `source` recording startup/resume/clear/compact —
- * each agent gets the shadow exactly once, guarded by a WeakMap. On plugin reload
- * (config change), `apply` re-runs on the same module instance: live agents
- * listed from the `agents` registry have their previous shadow disposed and
- * re-registered so the fresh config applies.
+ * each agent gets the shadow exactly once per fiber. The registration lands in
+ * `agent.ctx`, which outlives this plugin, so the fiber hands every shadow it
+ * created to its own teardown effect: a config reload or disable removes them
+ * and the agent falls back to the built-in `glob`, instead of keeping a tool
+ * whose closure reads the dead fiber's context. On reload `apply` runs after
+ * that teardown, and a resync over the live `agents` registry re-shadows them
+ * with the fresh config.
  *
  * ## Execution
  *
@@ -87,7 +90,7 @@ export function shadowSection(caps: BetterGlobCaps, order: number): PromptSectio
   }
 }
 
-/** Register the shadow into one agent's own layer; returns the combined disposer for reload resync. */
+/** Register the shadow into one agent's own layer; returns the combined disposer the fiber tears down. */
 function shadowAgent(agent: Agent, tool: ToolDefinition, section: PromptSection): () => void {
   const disposeTool = agent.ctx.tools.register(tool)
   const disposeSection = agent.ctx.systemPrompt.section(section)
@@ -98,20 +101,31 @@ function shadowAgent(agent: Agent, tool: ToolDefinition, section: PromptSection)
 }
 
 /**
- * Per-agent shadow registrations, module-level so a config reload (the same
- * module instance re-running `apply`) can dispose the previous fiber's
- * registration before re-registering with the fresh config.
+ * Per-agent shadow registrations, keyed weakly by agent. A generation of the
+ * plugin withdraws the one it created when it unloads (shadows live in
+ * `agent.ctx`, which outlives the plugin fiber); a later generation finds any
+ * survivor here so its resync replaces that shadow instead of stacking on it.
  */
 const shadowed = new WeakMap<Agent, () => void>()
 
 /**
  * Register the better-`glob` shadow: an `agent/created` listener that
- * mounts the tool and prompt section into every agent's own layer, plus a
- * resync over already-live agents so a config reload takes effect without a
- * restart. The listener is async and non-re-entrant: DSH awaits serial
- * `agent/created` dispatch (a rejection would fail agent creation), so it does
- * no awaiting of its own and a repeat event for the same agent is a no-op.
- * @param ctx - the plugin context; registrations are effects scoped to it.
+ * mounts the tool and prompt section into every agent's own layer, a resync
+ * over already-live agents, and a teardown effect that hands every shadow this
+ * fiber created back to the plugin's own lifetime.
+ *
+ * The registration lives in `agent.ctx`, which this fiber does not own: a
+ * plugin unload (config reload, disable) removes the fiber's listeners and
+ * prompt sections but leaves a live agent's tool registration behind. That
+ * survivor generates calls against this fiber's context, inactive by then, and
+ * every `glob` call fails as `cannot get required service "workingDirectory"
+ * in inactive context` — `runRipgrep` reads that service through the context
+ * captured at definition time.
+ *
+ * The listener is async and non-re-entrant: DSH awaits serial `agent/created`
+ * dispatch (a rejection would fail agent creation), so it does no awaiting of
+ * its own and a repeat event for the same agent is a no-op.
+ * @param ctx - the plugin context; registrations and their teardown are effects scoped to it.
  * @param config - the (schemastery-defaulted) plugin configuration.
  */
 export function apply(ctx: Context, config: BetterGlobConfig): void {
@@ -119,20 +133,36 @@ export function apply(ctx: Context, config: BetterGlobConfig): void {
   const tool = defineBetterGlobTool(ctx, caps)
   const section = shadowSection(caps, ctx.systemPrompt.getSectionOrder('TOOL_GLOB'))
 
+  // Shadows created by THIS generation, keyed by agent: re-registering one agent
+  // is a no-op, and the teardown below finds every registration to withdraw.
+  const owned = new Map<Agent, () => void>()
+
   const shadow = (agent: Agent): void => {
-    if (shadowed.has(agent)) return
-    shadowed.set(agent, shadowAgent(agent, tool, section))
+    if (owned.has(agent)) return
+    // A shadow left by a previous generation is withdrawn first, so the fresh
+    // config takes over instead of stacking a second registration on the agent.
+    shadowed.get(agent)?.()
+    const dispose = shadowAgent(agent, tool, section)
+    owned.set(agent, dispose)
+    shadowed.set(agent, dispose)
   }
 
   ctx.on('agent/created', async ({ agent }) => {
     shadow(agent)
   })
 
-  // Agents created before this apply (a config reload) keep the previous
-  // fiber's shadow: dispose it first so the fresh config takes over.
-  for (const agent of ctx.agents.list()) {
-    shadowed.get(agent)?.()
-    shadowed.delete(agent)
-    shadow(agent)
-  }
+  // Withdraw this generation's shadows before its fiber goes inactive. A reload
+  // disposes this effect before `apply` runs again, so the resync below
+  // re-registers live agents instead of leaving them on a dead context.
+  ctx.effect(() => () => {
+    for (const [agent, dispose] of owned) {
+      // A later generation may already own this agent; leave its shadow alone.
+      if (shadowed.get(agent) === dispose) shadowed.delete(agent)
+      dispose()
+    }
+    owned.clear()
+  }, 'better-glob shadows')
+
+  // Agents entered before this plugin loaded, or before a reload.
+  for (const agent of ctx.agents.list()) shadow(agent)
 }

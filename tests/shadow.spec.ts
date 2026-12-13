@@ -10,6 +10,7 @@ import { TestSessionDataService } from './session-data.ts'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { BetterGlobConfig } from '../src/index.ts'
 import { apply } from '../src/index.ts'
 
 /** A stand-in for the built-in `glob` registration: same name, same section name, none of the behavior. */
@@ -48,6 +49,20 @@ async function mintAgentScope(ctx: Context, name: string): Promise<{ scope: Scop
   }, { inject: ['tools', 'systemPrompt'] }))
   ;(key as { ctx?: Context }).ctx = scope.ctx
   return { scope, key }
+}
+
+/**
+ * Mount better-glob as a real fiber so its effects can be torn down. The module's
+ * own inject list is not declared here: this harness has no subprocess or
+ * workingDirectory service, and only the per-agent registration lifetime is
+ * under test.
+ */
+function mountBetterGlob(ctx: Context, config: BetterGlobConfig = {}) {
+  return ctx.plugin({
+    name: 'better-glob',
+    inject: ['tools', 'systemPrompt', 'agents'],
+    apply: (inner: Context, cfg: BetterGlobConfig) => apply(inner, cfg),
+  }, config)
 }
 
 /** Register the fake built-in tool and prompt section at the host plane. */
@@ -120,6 +135,52 @@ describe('better-glob shadow (real ToolRuntime composition)', () => {
     apply(ctx, { globMaxResults: 55 })
     expect(ctx.tools.get('glob', key)?.description).toContain('Up to 55 paths')
     expect(ctx.tools.getAll(key).filter(t => t.name === 'glob')).toHaveLength(1)
+    await scope.dispose()
+  })
+
+  it('withdraws every shadow when the plugin fiber unloads, leaving the agent on the built-in tool', async () => {
+    const ctx = await mount()
+    installBase(ctx)
+    const { scope, key } = await mintAgentScope(ctx, 'a')
+    ctx.provide('agents', { list: () => [key] })
+    const fiber = mountBetterGlob(ctx, {})
+    await fiber
+
+    expect(ctx.tools.get('glob', key)?.description).toContain('include')
+    const scoped = await ctx.systemPrompt.assemble({ scope: key })
+    expect(scoped.sections.find(s => s.name === 'tool:glob')?.text).toContain('include')
+
+    // The shadow lands in agent.ctx and would survive the plugin fiber on its
+    // own; the survivor keeps dispatching into a context that is inactive by
+    // then, which failed every glob call as 'cannot get required service
+    // "workingDirectory" in inactive context'.
+    await fiber.dispose()
+
+    expect(ctx.tools.get('glob', key)?.description).toBe('built-in glob')
+    expect(ctx.tools.getAll(key).filter(t => t.name === 'glob')).toHaveLength(1)
+    const restored = await ctx.systemPrompt.assemble({ scope: key })
+    expect(restored.sections.find(s => s.name === 'tool:glob')?.text).toBe('BUILTIN GLOB SECTION')
+    await scope.dispose()
+  })
+
+  it('re-shadows live agents after a reload without stacking registrations', async () => {
+    const ctx = await mount()
+    installBase(ctx)
+    const { scope, key } = await mintAgentScope(ctx, 'a')
+    ctx.provide('agents', { list: () => [key] })
+
+    const first = mountBetterGlob(ctx, { globMaxResults: 100 })
+    await first
+    expect(ctx.tools.get('glob', key)?.description).toContain('Up to 100 paths')
+
+    await first.dispose()
+    const second = mountBetterGlob(ctx, { globMaxResults: 55 })
+    await second
+    expect(ctx.tools.get('glob', key)?.description).toContain('Up to 55 paths')
+    expect(ctx.tools.getAll(key).filter(t => t.name === 'glob')).toHaveLength(1)
+
+    await second.dispose()
+    expect(ctx.tools.get('glob', key)?.description).toBe('built-in glob')
     await scope.dispose()
   })
 
