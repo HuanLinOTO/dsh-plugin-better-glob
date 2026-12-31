@@ -173,15 +173,13 @@ export function defineBetterGlobTool(ctx: Context, caps: BetterGlobCaps): ToolDe
     },
     async execute(args, exec) {
       const input = parseGlobArgs(args as { pattern: string; path?: string; include?: string[] })
-      // Resolve the runtime services through the calling agent's scope, not the
-      // plugin context captured at definition time. A call already in flight when
-      // the plugin unloads keeps running after that fiber went inactive, and the
-      // search plumbing's `ctx.workingDirectory` read then fails as
-      // `cannot get required service "workingDirectory" in inactive context`.
-      // The agent scope is live for exactly the call's lifetime; a call with no
-      // agent (headless dispatch) resolves no agent directory at all.
-      const scope = exec.agent?.ctx ?? ctx
-      const run = await runRipgrep(scope, exec, 'glob', buildGlobArgv(input, caps.excludeDirs), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
+      // The plugin context, exactly like the built-in tool. The search plumbing
+      // resolves the calling agent's directory itself through
+      // `ctx.workingDirectory.ensure(exec.agent, ...)`, so nothing is gained by
+      // swapping in the agent's scope — and doing so breaks: an agent context
+      // declares no `workingDirectory` inject, so the cordis property check
+      // throws `cannot get property "workingDirectory" without inject` on every call.
+      const run = await runRipgrep(ctx, exec, 'glob', buildGlobArgv(input, caps.excludeDirs), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
       const root = input.path === undefined ? '.' : toWorkdirRelative(input.path, run.workdir)
       const all: string[] = []
       for (const line of run.stdout.split('\n')) {
@@ -209,7 +207,7 @@ export function defineBetterGlobTool(ctx: Context, caps: BetterGlobCaps): ToolDe
       const page = caps.sampleOverCapGlobResults
         ? sampleAcrossTopLevel(all, caps.maxResults, root).items
         : all.slice(0, caps.maxResults)
-      const spillRef = await trySaveFormattedResult(scope, exec, 'glob-results.txt', all.join('\n'))
+      const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', all.join('\n'))
       return {
         root,
         paths: page,
